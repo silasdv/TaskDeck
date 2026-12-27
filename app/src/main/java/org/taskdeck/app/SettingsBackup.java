@@ -7,14 +7,17 @@ import org.json.*;
 /** Versioned, allow-listed local configuration. No runtime status or Android grants. */
 final class SettingsBackup {
     static final int MAX_BYTES=65536;
-    private static final Set<String> BOOL=Set.of("dockIndicators","dockMagnify","dockSwapSides","exitAfterBulk","groupApps","psLabels","swapped","quickSwitchEnabled","ramNotifications","shortcutEnabled","vibrateClose","confirmCalibrated");
+    private static final Set<String> BOOL=Set.of("dockIndicators","dockMagnify","dockSwapSides","exitAfterBulk","groupApps","psLabels","swapped","quickSwitchEnabled","ramNotifications","shortcutEnabled","vibrateClose","confirmCalibrated","swipeMove","dockSwipe","externalScreen","splitScreens","sortByScreen","cardClose","stayAfterMove","stayAfterOpen","stayAfterSwap");
     private static final Set<String> SETS=Set.of("protectedApps","unlockedLaunchers");
     private static final Map<String,List<String>> ENUMS=Map.ofEntries(
         Map.entry("theme",List.of("light","dark","oled","auto")),Map.entry("accentColor",accentKeys()),
         Map.entry("dockBackground",Arrays.asList(QuickAccess.BACKGROUND_KEYS)),Map.entry("dockStyle",List.of("thumb","floating","shelf")),
         Map.entry("dockBehavior",List.of("always","focus")),Map.entry("dockBackgroundShape",List.of("rounded","round","square","squircle")),
         Map.entry("dockIconShape",List.of("round","square","squircle")),Map.entry("dockIconLook",List.of("original","mono","accent","glass")),
-        Map.entry("taskIconLook",List.of("original","mono","accent","glass")),Map.entry("view",List.of("fit","grid","list","cards")),Map.entry("sort",List.of("recent","ram","alphabetical")));
+        Map.entry("taskIconLook",List.of("original","mono","accent","glass")),Map.entry("view",List.of("fit","grid","list","cards")),Map.entry("sort",List.of("recent","ram","alphabetical")),
+        Map.entry(DisplayResolver.LAUNCH_SCREEN,List.of(DisplayResolver.TOP,DisplayResolver.BOTTOM,DisplayResolver.LAST)),
+        Map.entry(DisplayResolver.TOP_DISPLAY,List.of(DisplayResolver.MAIN,DisplayResolver.SECONDARY)),
+        Map.entry(DisplayResolver.DOCK_SCREEN,List.of(DisplayResolver.SAME,DisplayResolver.TOP,DisplayResolver.BOTTOM)));
     private static List<String> accentKeys(){List<String> keys=new ArrayList<>(Arrays.asList(DeckTheme.ACCENT_KEYS));keys.add("theme");return keys;}
     static JSONObject export(SharedPreferences prefs) throws JSONException {
         JSONObject values=new JSONObject();for(var entry:prefs.getAll().entrySet())if(known(entry.getKey()))values.put(entry.getKey(),entry.getValue() instanceof Set?new JSONArray(new TreeSet<>((Set<String>)entry.getValue())):entry.getValue());
@@ -36,7 +39,7 @@ final class SettingsBackup {
         }
         if(clean.has("quickAccess")&&new JSONArray(clean.getString("quickAccess")).length()>(clean.optString("dockStyle","thumb").equals("thumb")?6:8))throw new JSONException("Dock exceeds layout limit");
         if(ShortcutKeys.conflicts(ShortcutKeys.decode(clean.optString("shortcutChord")),ShortcutKeys.decode(clean.optString("quickSwitchChord"))))throw new JSONException("Conflicting shortcuts");
-        Set<Integer> used=new HashSet<>();for(String a:ControllerBindings.ACTIONS){int code=clean.optInt("map_"+a,clean.optBoolean("swapped")?ControllerBindings.swapped(ControllerBindings.DEFAULTS[Arrays.asList(ControllerBindings.ACTIONS).indexOf(a)]):ControllerBindings.DEFAULTS[Arrays.asList(ControllerBindings.ACTIONS).indexOf(a)]);if(!used.add(code))throw new JSONException("Duplicate action mapping");}
+        Set<Integer> used=new HashSet<>();for(String a:ControllerBindings.ACTIONS){if(ControllerBindings.DUAL_SCREEN.contains(a)&&!clean.has("map_"+a))continue;int code=clean.optInt("map_"+a,clean.optBoolean("swapped")?ControllerBindings.swapped(ControllerBindings.DEFAULTS[Arrays.asList(ControllerBindings.ACTIONS).indexOf(a)]):ControllerBindings.DEFAULTS[Arrays.asList(ControllerBindings.ACTIONS).indexOf(a)]);if(!used.add(code))throw new JSONException("Duplicate action mapping");}
         return clean;
     }
     private static void packages(JSONArray array,int limit) throws JSONException {if(array.length()>limit)throw new JSONException("Too many apps");Set<String> seen=new HashSet<>();for(int i=0;i<array.length();i++){Object p=array.get(i);if(!(p instanceof String)||!((String)p).matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")||!seen.add((String)p))throw new JSONException("Invalid/duplicate app package");}}

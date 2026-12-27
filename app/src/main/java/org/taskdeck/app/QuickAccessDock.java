@@ -14,6 +14,9 @@ public final class QuickAccessDock extends LinearLayout {
         Drawable icon(String pkg); String label(String pkg); boolean running(String pkg); boolean current(String pkg);
         void launch(String pkg); void options(String pkg); void add(); void changed(); void touch();
         boolean controller();
+        /** Dual-screen: swiping an icon up or down opens the app on the top or bottom screen. */
+        default boolean screenSwipe(){ return false; }
+        default void launchOn(String pkg,boolean top){}
     }
     private final android.content.SharedPreferences prefs; private final Host host;
     private DeckTheme theme; private LinearLayout icons,thumbLeft,thumbRight; private HorizontalScrollView scroll,leftScroll,rightScroll; private int split;
@@ -78,6 +81,52 @@ public final class QuickAccessDock extends LinearLayout {
         item.setOnFocusChangeListener((v,focused)->{ if(focused){ selected=items.indexOf(v); highlight(selected); } });
         item.setOnHoverListener((v,event)->{ if(event.getActionMasked()==MotionEvent.ACTION_HOVER_ENTER) highlight(items.indexOf(v)); else if(event.getActionMasked()==MotionEvent.ACTION_HOVER_EXIT) highlight(-2); return false; });
         item.setOnLongClickListener(v->{ if(preview!=null) return false; if(pkg.isEmpty()){ host.add(); return true; } host.touch(); dragging=true; draggingPackage=pkg; dragOrder=QuickAccess.read(prefs); boolean started=v.startDragAndDrop(ClipData.newPlainText("TaskDeck Dock",pkg),new View.DragShadowBuilder(v),pkg,0); if(!started){ dragging=false; dragOrder=null; } return started; });
+    }
+    // Dual-screen swipe: a quick vertical slide anywhere over the Dock opens the icon under the finger on the top (up) or bottom (down) screen.
+    private float swipeX,swipeY; private boolean swipeTracking,swipeActive,swipeArmed; private int swipeIndex=-1; private VelocityTracker swipeVelocity;
+    private boolean swipeAllowed(){ return preview==null&&!dragging&&host.screenSwipe()&&!items.isEmpty(); }
+    private int itemAt(float rawX){
+        int nearest=-1; float distance=Float.MAX_VALUE;
+        for(int i=0;i<items.size();i++){ Rect rect=new Rect(); if(packages.get(i).isEmpty()||!items.get(i).getGlobalVisibleRect(rect)) continue; float delta=rawX<rect.left?rect.left-rawX:rawX>rect.right?rawX-rect.right:0; if(delta<distance){ nearest=i; distance=delta; } }
+        return nearest;
+    }
+    /** Follows one gesture; returns true once it has become a vertical swipe (the Dock then takes the events from its children). */
+    private boolean trackSwipe(MotionEvent e){
+        int action=e.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){ swipeX=e.getRawX(); swipeY=e.getRawY(); swipeTracking=swipeAllowed(); swipeActive=false; swipeArmed=false; swipeIndex=-1; if(swipeVelocity!=null) swipeVelocity.recycle(); swipeVelocity=swipeTracking?VelocityTracker.obtain():null; }
+        if(!swipeTracking) return false;
+        if(swipeVelocity!=null) swipeVelocity.addMovement(e);
+        float dx=e.getRawX()-swipeX,dy=e.getRawY()-swipeY;
+        if(action==MotionEvent.ACTION_MOVE){
+            if(!swipeActive){
+                if(Math.abs(dy)<ViewConfiguration.get(getContext()).getScaledTouchSlop()/2f||Math.abs(dy)<Math.abs(dx)*.8f) return false;
+                swipeIndex=itemAt(swipeX); if(swipeIndex<0){ swipeTracking=false; return false; }
+                swipeActive=true; getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            View item=items.get(swipeIndex); item.setTranslationY(Math.max(-dp(24),Math.min(dp(24),dy)));
+            if(!swipeArmed&&Math.abs(dy)>=dp(16)){ swipeArmed=true; item.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); }
+            return true;
+        }
+        if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+            boolean was=swipeActive; int index=swipeIndex; float speed=0;
+            if(swipeVelocity!=null){ swipeVelocity.computeCurrentVelocity(1000); speed=swipeVelocity.getYVelocity(); swipeVelocity.recycle(); swipeVelocity=null; }
+            swipeTracking=false; swipeActive=false; swipeIndex=-1;
+            if(!was) return false;
+            items.get(index).animate().translationY(0).setDuration(150).start();
+            // A slide past 16dp, or a quick flick in the same direction, opens the app.
+            boolean flick=Math.abs(speed)>=dp(300)&&Math.signum(speed)==Math.signum(dy);
+            if(action==MotionEvent.ACTION_UP&&(Math.abs(dy)>=dp(16)||flick)){ selected=index; host.launchOn(packages.get(index),dy<0); }
+            return true;
+        }
+        return swipeActive;
+    }
+    @Override public boolean onInterceptTouchEvent(MotionEvent e){ return trackSwipe(e)||super.onInterceptTouchEvent(e); }
+    // Only tracks vertical swipes; the Dock background has no tap action (icons handle their own clicks).
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    @Override public boolean onTouchEvent(MotionEvent e){
+        // Also starts on the Dock background between icons, which no child takes.
+        if(e.getActionMasked()==MotionEvent.ACTION_DOWN){ trackSwipe(e); return swipeTracking||super.onTouchEvent(e); }
+        return trackSwipe(e)||swipeTracking||super.onTouchEvent(e);
     }
     private boolean drag(View view,DragEvent event){
         if(event.getAction()==DragEvent.ACTION_DRAG_STARTED) return event.getLocalState() instanceof String&&QuickAccess.read(prefs).contains((String)event.getLocalState());

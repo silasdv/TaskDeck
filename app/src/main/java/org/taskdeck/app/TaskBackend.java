@@ -53,6 +53,33 @@ public class TaskBackend extends ITaskBackend.Stub {
             if(label.contains("wavelauncher")||info.activityInfo.packageName.equals("com.wavelauncher")) result.add(info.activityInfo.packageName);
         } return result;
     }
+    /** Hidden TaskInfo.displayId; -1 when Android does not report one (for example a task that is no longer running). */
+    /** Hidden TaskInfo.lastActiveTime; equal fallbacks keep the recents order (the sort is stable). */
+    private static long lastActive(TaskInfo task){
+        try { return task.getClass().getField("lastActiveTime").getLong(task); } catch(ReflectiveOperationException unavailable){ return 0; }
+    }
+    private static int displayOf(TaskInfo task){
+        try { return task.getClass().getField("displayId").getInt(task); } catch(ReflectiveOperationException unavailable){ return -1; }
+    }
+    /** Front-to-back position of each task on its display (0 = front), from the hidden per-display root task list; empty when unavailable. */
+    private Map<Integer,Integer> layers(){
+        Map<Integer,Integer> layers=new HashMap<>();
+        try {
+            Object manager=manager(); android.hardware.display.DisplayManager displays=context.getSystemService(android.hardware.display.DisplayManager.class);
+            if(displays==null) return layers;
+            for(android.view.Display display:displays.getDisplays()){
+                Object roots;
+                try { roots=call(manager,"getAllRootTaskInfosOnDisplay",new Class[]{int.class},display.getDisplayId()); }
+                catch(NoSuchMethodException olderAndroid){ roots=call(manager,"getAllStackInfosOnDisplay",new Class[]{int.class},display.getDisplayId()); }
+                if(!(roots instanceof List)) continue; int layer=0;
+                for(Object root:(List<?>)roots){
+                    int[] ids; try { ids=(int[])root.getClass().getField("childTaskIds").get(root); } catch(NoSuchFieldException older){ ids=(int[])root.getClass().getField("taskIds").get(root); }
+                    if(ids!=null) for(int id:ids) layers.putIfAbsent(id,layer++);
+                }
+            }
+        } catch(Exception unavailable){ layers.clear(); }
+        return layers;
+    }
     private int user() throws Exception { return (Integer)call(UserHandle.getUserHandleForUid(context.getApplicationInfo().uid),"getIdentifier",new Class[]{}); }
     private String home() {
         ResolveInfo info=context.getPackageManager().resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),PackageManager.MATCH_DEFAULT_ONLY);
@@ -80,6 +107,11 @@ public class TaskBackend extends ITaskBackend.Stub {
         int taskUser=task.getClass().getField("userId").getInt(task);
         // Protect every discovered IME; avoid ContentResolver, which is unsupported in UserService.
         return !protectedPackages.contains("!input-method-discovery-unavailable") && !home.isEmpty() && TaskPolicy.canRemove(name,false,taskUser,user(),"","",protectedPackages);
+    }
+    private boolean displayExists(int id){
+        android.hardware.display.DisplayManager displays=context.getSystemService(android.hardware.display.DisplayManager.class);
+        if(displays!=null) for(android.view.Display display:displays.getDisplays()) if(display.getDisplayId()==id) return true;
+        return false;
     }
     private TaskInfo find(int id,String expected) throws Exception {
         for(TaskInfo task:tasks()) if(task.taskId==id && packageOf(task).equals(expected)) return task;
@@ -139,9 +171,11 @@ public class TaskBackend extends ITaskBackend.Stub {
     }
     @Override public synchronized String readTasks(){
         try {
-            JSONArray rows=new JSONArray(); List<TaskInfo> recent=tasks(); String home=home();
+            JSONArray rows=new JSONArray(); List<TaskInfo> recent=tasks(); String home=home(); Map<Integer,Integer> layers=layers();
             Set<String> protectedApps=protectedPackages(),launchers=launcherPackages(home); int rank=0;
-            for(TaskInfo task:recent){
+            // Android reorders the recents list only for the main display, but updates lastActiveTime on every display, so rank by that.
+            List<TaskInfo> byRecency=new ArrayList<>(recent); byRecency.sort((a,b)->Long.compare(lastActive(b),lastActive(a)));
+            for(TaskInfo task:byRecency){
                 String name=packageOf(task); if(name.isEmpty()||name.equals(context.getPackageName())) continue;
                 ApplicationInfo info; try { info=app(name); } catch(PackageManager.NameNotFoundException ignored){ continue; }
                 boolean launcher=launchers.contains(name),mandatory=!removable(task,home,protectedApps),manual=userProtected.contains(name);
@@ -149,10 +183,11 @@ public class TaskBackend extends ITaskBackend.Stub {
                 String window=task.taskDescription==null?"":String.valueOf(task.taskDescription.getLabel()); if(window.equals("null")||window.isEmpty()) window="Window "+task.taskId;
                 rows.put(new JSONObject().put("id",task.taskId).put("package",name).put("label",label).put("windowLabel",window)
                     .put("recentRank",rank++).put("removable",!mandatory&&!manual).put("mandatoryProtected",mandatory)
-                    .put("userProtected",manual).put("launcher",launcher).put("home",name.equals(home)).put("pssKb",-1).put("memoryState","loading"));
+                    .put("userProtected",manual).put("launcher",launcher).put("home",name.equals(home)).put("pssKb",-1).put("memoryState","loading")
+                    .put("displayId",displayOf(task)).put("running",task.isRunning).put("layer",layers.getOrDefault(task.taskId,-1)));
             }
             String warning=home.isEmpty()?"HOME discovery unavailable":protectedApps.contains("!input-method-discovery-unavailable")?"Keyboard discovery unavailable":"";
-            return new JSONObject().put("uid",android.os.Process.myUid()).put("sdk",Build.VERSION.SDK_INT).put("backendVersion",9).put("tasks",rows)
+            return new JSONObject().put("uid",android.os.Process.myUid()).put("sdk",Build.VERSION.SDK_INT).put("backendVersion",14).put("tasks",rows)
                 .put("protectionWarning",warning).put("previousTask",previousTask(recent,home)).toString();
         } catch(Exception failure){ return error(failure); }
     }
@@ -174,11 +209,40 @@ public class TaskBackend extends ITaskBackend.Stub {
             return new JSONObject().put("samples",rows).put("backgroundApps",background).toString();
         } catch(Exception failure){ return error(failure); }
     }
-    @Override public synchronized String openTask(int id,String expected) {
+    @Override public synchronized String openTask(int id,String expected) { return openTaskOn(id,expected,-1); }
+    /** A task that is no longer running restarts on displayId (the screen it was last seen on); running tasks keep their own display. */
+    @Override public synchronized String openTaskOn(int id,String expected,int displayId) {
         try {
-            find(id,expected);
-            Object result=call(manager(),"startActivityFromRecents",new Class[]{int.class,Bundle.class},id,null);
+            TaskInfo task=find(id,expected); Bundle options=null;
+            if(displayId>=0 && !task.isRunning){
+                if(!displayExists(displayId)) throw new IllegalArgumentException("Display "+displayId+" is not connected.");
+                options=android.app.ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle();
+            }
+            Object result=call(manager(),"startActivityFromRecents",new Class[]{int.class,Bundle.class},id,options);
             if(!(result instanceof Integer) || (((Integer)result)!=0 && ((Integer)result)!=2 && ((Integer)result)!=3)) throw new IllegalStateException("Android did not confirm task start: "+result);
+            // A stopped task is restarted as the app that last launched it. When that app is in the background, Android blocks the start but still reports success, so check the task actually came back.
+            if(!task.isRunning && !started(id)) return "{\"error\":\"Android did not reopen this task.\",\"notStarted\":true}";
+            return "{}";
+        } catch(Exception e) { return error(e); }
+    }
+    private boolean started(int id) throws Exception {
+        long deadline=SystemClock.uptimeMillis()+400;
+        while(true){
+            for(TaskInfo task:tasks()) if(task.taskId==id && (task.isRunning||task.numActivities>0)) return true;
+            if(SystemClock.uptimeMillis()>=deadline) return false;
+            SystemClock.sleep(50);
+        }
+    }
+    /** Moves a task to another connected display (Android brings it to the front there). HOME tasks stay where the system put them. */
+    @Override public synchronized String moveTask(int id,String expected,int displayId) {
+        try {
+            TaskInfo task=find(id,expected);
+            if(!displayExists(displayId)) throw new IllegalArgumentException("Display "+displayId+" is not connected.");
+            if(expected.equals(home())) throw new SecurityException("HOME launchers cannot be moved.");
+            if(displayOf(task)==displayId) return "{}";
+            Object manager=manager();
+            try { call(manager,"moveRootTaskToDisplay",new Class[]{int.class,int.class},id,displayId); }
+            catch(NoSuchMethodException olderAndroid){ call(manager,"moveStackToDisplay",new Class[]{int.class,int.class},id,displayId); }
             return "{}";
         } catch(Exception e) { return error(e); }
     }

@@ -11,6 +11,7 @@ public final class ActionGlyph extends Drawable {
     public static String kind(String label){
         String s=label.toLowerCase(Locale.ROOT);
         if(s.equals("search")) return "search";
+        if(s.startsWith("split by screen")||s.startsWith("group by screen")) return "split";
         if(s.startsWith("unlock")) return "unlock";
         if(s.startsWith("clear")) return "all";
         if(s.contains("calibrate confirm")||s.startsWith("record")||s.equals("configure shortcuts")) return "record";
@@ -103,6 +104,7 @@ public final class ActionGlyph extends Drawable {
             case "plus": canvas.drawLine(4,12,20,12,p); canvas.drawLine(12,4,12,20,p); break;
             case "info": canvas.drawCircle(12,12,9,p); canvas.drawCircle(12,7,0.6f,p); canvas.drawLine(12,11,12,17,p); break;
             case "switch": canvas.drawLine(3,7,21,7,p); line(canvas,p,16,3,21,7,16,11); canvas.drawLine(3,17,21,17,p); line(canvas,p,8,13,3,17,8,21); break;
+            case "split": canvas.drawRoundRect(4,3,20,11,1,1,p); canvas.drawRoundRect(6,13,18,21,1,1,p); break;
             case "grid": for(int x=0;x<2;x++) for(int y=0;y<2;y++) canvas.drawRoundRect(3+x*11,3+y*11,10+x*11,10+y*11,1,1,p); break;
             case "list": for(int y=5;y<=19;y+=7){ canvas.drawCircle(4,y,1,p); canvas.drawLine(9,y,21,y,p); } break;
             case "open": case "next": canvas.drawLine(4,12,20,12,p); line(canvas,p,13,5,20,12,13,19); break;

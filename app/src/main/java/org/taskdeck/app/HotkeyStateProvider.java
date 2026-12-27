@@ -21,7 +21,8 @@ public final class HotkeyStateProvider extends ContentProvider {
 
     static boolean isShortcutPreference(String key){
         return key==null || DECK_CHORD.equals(key) || DECK_ENABLED.equals(key)
-                || SWAP_CHORD.equals(key) || SWAP_ENABLED.equals(key);
+                || SWAP_CHORD.equals(key) || SWAP_ENABLED.equals(key)
+                || DisplayResolver.LAUNCH_SCREEN.equals(key) || DisplayResolver.LAST_DISPLAY.equals(key) || DisplayResolver.TOP_DISPLAY.equals(key) || DisplayResolver.EXTERNAL.equals(key);
     }
 
     static SharedPreferences configuration(Context context){
@@ -72,6 +73,10 @@ public final class HotkeyStateProvider extends ContentProvider {
                     .putBoolean(DECK_ENABLED,values.getBoolean(DECK_ENABLED))
                     .putString(SWAP_CHORD,values.getString(SWAP_CHORD,""))
                     .putBoolean(SWAP_ENABLED,values.getBoolean(SWAP_ENABLED))
+                    .putString(DisplayResolver.LAUNCH_SCREEN,values.getString(DisplayResolver.LAUNCH_SCREEN,DisplayResolver.BOTTOM))
+                    .putString(DisplayResolver.TOP_DISPLAY,values.getString(DisplayResolver.TOP_DISPLAY,DisplayResolver.MAIN))
+                    .putInt(DisplayResolver.LAST_DISPLAY,values.getInt(DisplayResolver.LAST_DISPLAY,DisplayResolver.NONE))
+                    .putBoolean(DisplayResolver.EXTERNAL,values.getBoolean(DisplayResolver.EXTERNAL,false))
                     .apply();
         } else if("recording".equals(method)){
             setRecordingOwner(values.getBinder("owner"));

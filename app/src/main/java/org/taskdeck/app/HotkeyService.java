@@ -33,7 +33,7 @@ public class HotkeyService extends AccessibilityService {
         ChordGate.Result result=gate.update(event.getDeviceId(),ShortcutKeys.id(event),event.getAction()==KeyEvent.ACTION_DOWN,event.getRepeatCount(),prefs.getBoolean("shortcutEnabled",false) && !recording);
         ChordGate.Result direct=quickGate.update(event.getDeviceId(),ShortcutKeys.id(event),event.getAction()==KeyEvent.ACTION_DOWN,event.getRepeatCount(),prefs.getBoolean("quickSwitchEnabled",false)&&!recording&&!ShortcutKeys.conflicts(deck,quick));
         if(result==ChordGate.Result.TRIGGER){
-            try { startActivity(new Intent(this,SwitcherActivity.class).putExtra("controllerEntry",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP)); }
+            try { startActivity(new Intent(this,SwitcherActivity.class).putExtra("controllerEntry",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP),DisplayResolver.options(this,prefs)); }
             catch(RuntimeException failure){ Log.w("TaskDeckHotkey","Unable to open TaskDeck from the controller shortcut",failure); }
         }
         else if(direct==ChordGate.Result.TRIGGER) requestQuickSwap();
